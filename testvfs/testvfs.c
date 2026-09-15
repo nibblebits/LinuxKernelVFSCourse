@@ -106,6 +106,55 @@ static int testvfs_getattr(struct mnt_idmap* idmap, const struct path* path,
     return 0;
 }
 
+static void testvfs_resize_content_locked(struct inode* inode, size_t new_size)
+{
+    struct testvfs_sb_info* sbi = testvfs_sb(inode->i_sb);
+    if (new_size > sbi->content_len)
+    {
+        memset(sbi->content + sbi->content_len, 0, new_size - sbi->content_len);
+    }
+
+    sbi->content_len = new_size;
+    sbi->content[sbi->content_len] = '\0';
+
+    i_size_write(inode, sbi->content_len);
+}
+
+static int testvfs_setattr(struct mnt_idmap* idmap, struct dentry* dentry, struct iattr* attr)
+{
+    int ret = 0;
+
+    struct inode* inode = d_inode(dentry);
+    struct testvvfs_sb_info* sbi = testvfs_sb(inode->i_sb);
+
+    ret = setattr_prepare(idmap, dentry, attr);
+    if (ret)
+    {
+        return ret;
+    }
+
+    if (attr->ia_valid & ATTR_SIZE)
+    {
+        if (attr->ia_size < 0)
+        {
+            return -EINVAL;
+        }
+
+        if (attr->ia_size > TESTVFS_MAX_CONTENT-1)
+        {
+            return -EFBIG;
+        }
+
+        mutex_lock(&sbi->lock);
+        testvfs_resize_content_locked(inode, (size_t) attr->ia_size);
+        mutex_unlock(&sbi->lock);
+    }
+
+    setattr_copy(idmap, inode, attr);
+    make_inode_dirty(inode);
+    return ret;
+}
+
 static const struct inode_operations testvfs_dir_inode_ops = {
     .lookup = testvfs_lookup,
     .getattr = testvfs_getattr
@@ -146,6 +195,133 @@ static int testvfs_iterate(struct file* filp, struct dir_context* ctx)
 static const struct file_operations testvfs_dir_ops = {
     .owner = THIS_MODULE,
     .iterate_shared = testvfs_iterate,
+    .llseek = default_llseek
+};
+
+static const struct inode_operations testvfs_file_inode_ops = {
+    .getattr = testvfs_getattr,
+    .setattr = testvfs_setattr,
+};
+
+// fopen("test.txt", "w")
+static int testvfs_open(struct inode* inode, struct file* filp)
+{
+    struct testvfs_sb_info* sbi = testvfs_sb(inode->i_sb);
+    if (filp->f_flags & O_TRUNC)
+    {
+        struct timespec64 now = current_time(inode);
+        mutex_lock(&sbi->lock);
+        testvfs_resize_content_locked(inode, 0);
+        inode_set_mtime_to_ts(inode, now);
+        inode_set_ctime_to_ts(inode, now);
+        mark_inode_dirty(inode);
+        mutex_unlock(&sbi->lock);
+    }
+
+    return 0;
+}
+
+static ssize_t testvfs_read(struct file* filp, char __user *buf, size_t len,
+                            loff_t* ppos)
+{
+    struct inode* inode = file_inode(filp);
+    struct testvfs_sb_info* sbi = testvfs_sb(inode->i_sb);
+    size_t available;
+    size_t to_copy;
+    size_t missing;
+    ssize_t done;
+
+    if (*ppos < 0)
+    {
+        return -EINVAL;
+    }
+
+    if ((size_t) *ppos >= sbi->content_len)
+    {
+        done = 0;
+        goto out_unlock;
+    }
+
+    available = sbi->content_len - (size_t) *ppos;
+    to_copy = min(len, available);
+    missing = copy_to_user(buf, sbi->content+*ppos, to_copy);
+    done = to_copy - missing;
+    *ppos += done;
+
+    if (!done && missing)
+    {
+        done = -EFAULT;
+    }
+
+out_unlock:
+    mutex_unlock(&sbi->lock);
+    return done;
+}
+
+static ssize_t testvfs_write(struct file* filp, const char __user* buf, size_t len, loff_t* ppos)
+{
+    struct inode* inode = file_inode(filp);
+    struct testvfs_sb_info* testvfs_sb(inode->i_sb);
+    size_t space;
+    size_t to_copy;
+    size_t missing;
+    size_t done;
+    struct timespec64 now;
+
+    if (*ppos < 0)
+    {
+        return -EINVAL;
+    }
+
+    mutex_lock(&sbi->lock);
+    if (!len)
+    {
+        done = 0;
+        goto out;
+    }
+
+    if ((size_t)*ppos >= TESTVFS_MAX_CONTENT-1)
+    {
+        done = -ENOSPC;
+        goto out_unlock;
+    }
+    if ((size_t)*ppos > sbi->content_len)
+    {
+        memset(sbi->content + sbi->content_len, 0, (size_t) *ppos - sbi->content_len);
+    }
+
+    space = (TESTVFS_MAX_CONTENT -1) - (size_t) *ppos;
+    to_copy = min(len, space);
+    missing = copy_from_user(sbi->content + *ppos, buf, to_copy);
+    done = to_copy - missing;
+    if (!done && missing)
+    {
+        done = -EFAULT;
+        goto out_unlock;
+    }
+
+    *ppos += done;
+    if ((size_t) *ppos >  sbi->content_len)
+    {
+        sbi->content_len = (size_t)*ppos;
+        sbi->content[sbi->content_len] = '\0';
+        i_size_write(inode, sbi->content_len);
+    }
+
+    now = current_time(inode);
+    inode_set_mtime_to_ts(inode, now);
+    inode_set_ctime_to_ts(inode, now);
+    mark_inode_dirty(inode);
+
+out_unlock:
+    mutex_unlock(&sbi->lock);
+    return done;
+}
+static const struct file_operations testvfs_file_ops = {
+    .owner =THIS_MODULE,
+    .open = testvfs_open,
+    .read = testvfs_read,
+    .write = testvfs_write,
     .llseek = default_llseek
 };
 static int testvfs_fill_super(struct super_block* sb, void* data, int silent)
