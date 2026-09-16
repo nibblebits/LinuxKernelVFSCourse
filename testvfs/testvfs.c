@@ -1,7 +1,9 @@
 #include <linux/dcache.h>
 #include <linux/fs.h>
+#include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mount.h>
 #include <linux/mutex.h>
 #include <linux/pagemap.h>
 #include <linux/slab.h>
@@ -13,7 +15,7 @@
 #define TESTVFS_MAGIC 0x74667673
 #define TESTVFS_FILE_NAME "test.txt"
 #define TESTVFS_INITIAL_TEXT "hello world"
-#define PEACHVFS_MAX_CONTENT PAGE_SIZE
+#define TESTVFS_MAX_CONTENT PAGE_SIZE
 
 struct testvfs_sb_info
 {
@@ -69,7 +71,7 @@ static int testvfs_statfs(struct dentry* dentry, struct kstatfs* buf)
 }
 
 static const struct super_operations testvfs_super_ops = {
-    .statvfs = testvfs_statfs,
+    .statfs = testvfs_statfs,
     .drop_inode = generic_delete_inode
 };
 
@@ -125,7 +127,7 @@ static int testvfs_setattr(struct mnt_idmap* idmap, struct dentry* dentry, struc
     int ret = 0;
 
     struct inode* inode = d_inode(dentry);
-    struct testvvfs_sb_info* sbi = testvfs_sb(inode->i_sb);
+    struct testvfs_sb_info* sbi = testvfs_sb(inode->i_sb);
 
     ret = setattr_prepare(idmap, dentry, attr);
     if (ret)
@@ -151,7 +153,7 @@ static int testvfs_setattr(struct mnt_idmap* idmap, struct dentry* dentry, struc
     }
 
     setattr_copy(idmap, inode, attr);
-    make_inode_dirty(inode);
+    mark_inode_dirty(inode);
     return ret;
 }
 
@@ -261,7 +263,7 @@ out_unlock:
 static ssize_t testvfs_write(struct file* filp, const char __user* buf, size_t len, loff_t* ppos)
 {
     struct inode* inode = file_inode(filp);
-    struct testvfs_sb_info* testvfs_sb(inode->i_sb);
+    struct testvfs_sb_info* sbi =testvfs_sb(inode->i_sb);
     size_t space;
     size_t to_copy;
     size_t missing;
@@ -277,7 +279,7 @@ static ssize_t testvfs_write(struct file* filp, const char __user* buf, size_t l
     if (!len)
     {
         done = 0;
-        goto out;
+        goto out_unlock;
     }
 
     if ((size_t)*ppos >= TESTVFS_MAX_CONTENT-1)
