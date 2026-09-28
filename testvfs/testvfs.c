@@ -1,5 +1,6 @@
 #include <linux/dcache.h>
 #include <linux/fs.h>
+#include <linux/fs_context.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -72,7 +73,7 @@ static int testvfs_statfs(struct dentry* dentry, struct kstatfs* buf)
 
 static const struct super_operations testvfs_super_ops = {
     .statfs = testvfs_statfs,
-    .drop_inode = generic_delete_inode
+    .drop_inode = inode_just_drop
 };
 
 // test.txt -> (INODE = NULL)
@@ -326,7 +327,7 @@ static const struct file_operations testvfs_file_ops = {
     .write = testvfs_write,
     .llseek = default_llseek
 };
-static int testvfs_fill_super(struct super_block* sb, void* data, int silent)
+static int testvfs_fill_super(struct super_block* sb, struct fs_context* fc)
 {
     // private data of super_block
     struct testvfs_sb_info* sbi;
@@ -341,8 +342,8 @@ static int testvfs_fill_super(struct super_block* sb, void* data, int silent)
         return -ENOMEM;
     }
 
-    mutex_init(&sbi->lock)
-    memcpy(sbi->content, TESTVFS_INITIAL_TEXT, sizeof(TESTVFS_INITIAL_TEXT)-1);
+    mutex_init(&sbi->lock);
+    strscpy(sbi->content, TESTVFS_INITIAL_TEXT, sizeof(sbi->content));
     sbi->content_len = sizeof(TESTVFS_INITIAL_TEXT) -1;
 
     sb->s_magic = TESTVFS_MAGIC;
@@ -385,12 +386,6 @@ static int testvfs_fill_super(struct super_block* sb, void* data, int silent)
 
 }
 
-static struct dentry* testvfs_mount(struct file_system_type* type,
-                                    int flags, 
-                                    const char* dev_name, void* data)
-{
-    return mount_nodev(type, flags, data, testvfs_fill_super);
-}
 
 static void testvfs_kill_sb(struct super_block* sb)
 {
@@ -408,10 +403,24 @@ static void testvfs_kill_sb(struct super_block* sb)
 
     kill_anon_super(sb);
 }
+
+static int testvfs_get_tree(struct fs_context* fc)
+{
+    return get_tree_nodev(fc, testvfs_fill_super);
+}
+
+static const struct fs_context_operations testvfs_context_ops = {
+    .get_tree = testvfs_get_tree
+};
+static int testvfs_init_fs_context(struct fs_context* fc)
+{
+    fc->ops = &testvfs_context_ops;
+    return 0;
+}
 static struct file_system_type testvfs_type = {
     .owner = THIS_MODULE,
     .name = TESTVFS_NAME,
-    .mount = testvfs_mount,
+    .init_fs_context = testvfs_init_fs_context,
     .kill_sb = testvfs_kill_sb
 };
 static int __init testvfs_init(void)
@@ -420,11 +429,11 @@ static int __init testvfs_init(void)
     ret = register_filesystem(&testvfs_type);
     if (ret)
     {
-        pr_err("testvfs: register_filesystem failed %d\n", ret)
+        pr_err("testvfs: register_filesystem failed %d\n", ret);
         return ret;
     }
 
-    pr_info("tstvfs: register\n", __FUNCTION__);
+    pr_info("testvfs: register\n");
     return 0;
 }
 
