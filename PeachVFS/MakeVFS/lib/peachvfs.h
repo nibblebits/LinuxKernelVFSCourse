@@ -1,6 +1,13 @@
 #ifndef PEACHVFS_H
 #define PEACHVFS_H
 
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+#include <sys/types.h>
+
 #define PEACHVFS_SIGNATURE 0xfff4ff22ff13ffaa
 #define PEACHVFS_VERSION_NUMBER 100
 #define PEACHVFS_MAX_FILENAME 108
@@ -209,5 +216,46 @@ struct peachvfs_file_metadata_start
         struct peachvfs_address last_entry_addr;
     } metadata;
 } __attribute__((packed));
+
+enum 
+{
+    PEACHVFS_FILE_BINARY_DATA_BLOCK_TYPE_EMPTY,
+    PEACHVFS_FILE_BINARY_DATA_BLOCK_TYPE_END,
+    PEACHVFS_FILE_BINARY_DATA_PHYSICAL_ENTRY,
+    PEACHVFS_FILE_BINARY_DATA_BLOCK_TYPE_BLOCK_STRUCTURE_PTR
+};
+
+struct peachvfs_file_binary_data_block
+{
+    int type;
+    struct
+    {
+        // 0, 20 
+        uint64_t sl_cluster;
+        uint64_t el_cluster;
+    } block_desc;
+
+    // 28 - 38
+    struct peachvfs_address addr;
+} __attribute__((packed));
+
+struct peachvfs_file_iter
+{
+
+    struct peachvfs_address addr;
+};
+
+struct peachvfs_bucket_iter
+{
+    int32_t type;
+    struct peachvfs_bucket* bucket;
+    int32_t index;
+};
+
+struct peachvfs_bucket_cluster_iter
+{
+    struct peachvfs_bucket* bucket;
+    struct peachvfs_address addr;
+};
 
 #endif
