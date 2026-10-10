@@ -9,9 +9,65 @@
 #include <memory.h>
 #include <errno.h>
 
+
+int peachvfs_flush(struct peachvfs_instance* instance)
+{
+    int res = msync(instance->map, instance->max_size, MS_SYNC);
+    return res;
+}
+
+void* peachvfs_offset_ptr(struct peachvfs_instance* instance, off_t offset)
+{
+    return (void*)(instance->map+offset);
+}
+
+struct peachvfs_header* peachvfs_hdr(struct peachvfs_instance* instance)
+{
+    return (struct peachvfs_header*) peachvfs_offset_ptr(instance, 0);
+}
+
+void peachvfs_address_invalidate(struct peachvfs_address* addr)
+{
+    addr->bucket_index = -1;
+}
+
 int peachvfs_create_fs(struct peachvfs_instance* instance)
 {
     int res = 0;
+    size_t medium_size = 0;
+    size_t fixed_bucket_size;
+    size_t format_overhead;
+    struct peachvfs_header* hdr = peachvfs_hdr(instance);
+    if (!hdr)
+    {
+        return -1;
+    }
+
+    instance->inode_no = 100000;
+    medium_size = instance->max_size;
+    size_t metadata_bucket_size = 1024 * 1024 * 150;
+    size_t journal_bucket_size = 1024*1024*100;
+    fixed_bucket_size = metadata_bucket_size + journal_bucket_size;
+    format_overhead = sizeof(struct peachvfs_header) + 
+                    (3 * sizeof(struct peachvfs_bucket));
+
+    if (medium_size <= fixed_bucket_size + format_overhead)
+    {
+        return -ENOSPC;
+    }
+
+    size_t data_region_size = medium_size - fixed_bucket_size - format_overhead;
+    hdr->sig = PEACHVFS_SIGNATURE;
+    hdr->version = PEACHVFS_VERSION_NUMBER;
+    hdr->c_size = PEACHVFS_CLUSTER_SIZE;
+    hdr->file_slots_per_table = PEACHVFS_DEFAULT_FILE_SLOTS_PER_TABLE;
+    peachvfs_address_invalidate(&hdr->root_dir_addr);
+    peachvfs_address_invalidate(&hdr->journal_addr.addr);
+    hdr->journal_addr.size = 0;
+
+    // create buckets...
+    res = peachvfs_flush(instance);
+out:
     return res;
 }
 

@@ -258,4 +258,6 @@ struct peachvfs_bucket_cluster_iter
     struct peachvfs_address addr;
 };
 
+int peachvfs_create(const char* filename, size_t medium_size);
+
 #endif
