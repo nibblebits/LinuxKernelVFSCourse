@@ -31,6 +31,148 @@ void peachvfs_address_invalidate(struct peachvfs_address* addr)
     addr->bucket_index = -1;
 }
 
+off_t peachvfs_fs_bucket_find_free_position(struct peachvfs_instance* instance, 
+                                            size_t size, 
+                                            struct peachvfs_bucket_table_entry** table_entry_out,
+                                            uint64_t* index_out
+                                        )
+{
+    int res = 0;
+    off_t offset = 0;
+    struct peachvfs_bucket_table_entry* entry  = NULL;
+    struct peachvfs_header* hdr = peachvfs_hdr(instance);
+    if (hdr->t_buckets == 0)
+    {
+        offset = sizeof(*hdr);
+        entry = &hdr->b_entries[0];
+        hdr->t_buckets++;
+        goto out;
+    }
+
+    if (hdr->t_buckets >= PEACHVFS_MAX_BUCKETS)
+    {
+        offset = 0;
+        res = -1;
+        goto out;
+    }
+
+    uint64_t index = hdr->t_buckets;
+    offset = hdr->b_entries[hdr->t_buckets -1].e_offset;
+    entry = &hdr->b_entries[index];
+    hdr->t_buckets++;
+    if (index_out)
+    {
+        *index_out = index;
+    }
+
+out:
+    if (table_entry_out)
+    {
+        if (res < 0)
+        {
+            offset = 0;
+            entry = NULL;
+        }
+        *table_entry_out = entry;
+    }
+
+    return offset; 
+}
+
+int peachvfs_fs_bucket_overlap(struct peachvfs_instance* instance, size_t start_byte, size_t end_byte)
+{
+    struct peachvfs_header* hdr = peachvfs_hdr(instance);
+    for(size_t i = 0; i < hdr->t_buckets; i++)
+    {
+        struct peachvfs_bucket_table_entry* entry = &hdr->b_entries[i];
+        if (start_byte >= entry->b_offset && end_byte <= entry->e_offset)
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int peachvfs_fs_bucket_create(struct peachvfs_instance* instance, int type, size_t size, struct peachvfs_bucket** bucket_out)
+{
+    int res = 0;
+    size_t start_byte = 0;
+    sie_t end_byte = 0;
+    struct peachvfs_bucket_table_entry* table_entry = NULL;
+    size += sizeof(struct peachvfs_bucket);
+    struct peachvfs_header* hdr = peachvfs_hdr(instance);
+    
+    uint64_t index = 0;
+    off_t b_pos = peachvfs_fs_bucket_find_free_position(instance, size, &table_entry, &index);
+    if (b_pos == 0 || !table_entry)
+    {
+        res = -1;
+        goto out;
+    }
+
+    struct peachvfs_bucket* bucket = (struct peachvfs_bucket*) peachvfs_fs_pos_ptr(instance, b_pos);
+    size_t t_clusters = size /  hdr->c_size;
+    start_byte = b_pos;
+    end_byte = b_pos + size;
+    bucket->range.begin = start_byte;
+    bucket->range.end = end_byte;
+    bucket->type = type;
+    bucket->t_clusters = t_clusters;
+    bucket->index = 0;
+
+    for(size_t i = 0; i < t_clusters; i++)
+    {
+        struct peachvfs_bucket_cluster_desc* desc = 
+            (struct peachvfs_bucket_custer_desc*)(&bucket->data[i]);
+        desc->flags = PEACHVFS_BUCKET_CLUSTER_FREE;
+    }
+
+    // 20 - (20 clusters)
+    size_t t_clusters_table_size = t_clusters * sizeof(struct peachvfs_bucket_cluster_desc);
+    if ((t_clusters_table_size % hdr->c_size) != 0)
+    {
+        // 20 -> 4096
+        t_clusters_table_size += (hdr->c_size - (t_clusters_table_size % hdr->c_size));
+    }
+
+    // 4096 / 4096 = 1
+    size_t t_clusters_for_cluster_table = t_clusters_table_size / hdr->c_size;
+    for(size_t i = 0; i < t_clusters_for_cluster_table; i++)
+    {
+        struct peachvfs_bucket_cluster_desc* desc = (struct peachvfs_bucket_cluster_desc*)(&bucket->data[i]);
+        desc->flags = PEACHVFS_BUCKET_CLUSTER_RESERVED;
+    }
+
+    table_entry->type = type;
+    table_entry->b_offset = start_byte;
+    table_entry->e_offset = end_byte;
+
+    if (bucket_out)
+    {
+        *bucket_out = bucket;
+    }
+out:
+    return res;
+}
+int peachvfs_fs_bucket_fs_metadata_create(struct peachvfs_instance* instance, size_t size, struct peachvfs_bucket** bucket_out)
+{
+    int res = 0;
+
+    struct peachvfs_bucket* bucket = NULL;
+    res = peachvfs_fs_bucket_create(instance, PEACHVFS_BUCKET_TYPE_FILE_METADATA, size, &bucket);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    if (bucket_out)
+    {
+        *bucket_out = bucket;
+    }
+out:
+    return res;
+}
+
 int peachvfs_create_fs(struct peachvfs_instance* instance)
 {
     int res = 0;
@@ -64,6 +206,12 @@ int peachvfs_create_fs(struct peachvfs_instance* instance)
     peachvfs_address_invalidate(&hdr->root_dir_addr);
     peachvfs_address_invalidate(&hdr->journal_addr.addr);
     hdr->journal_addr.size = 0;
+
+    res = peachvfs_fs_bucket_fs_metadata_create(instance, metadata_bucket_size, NULL);
+    if (res < 0)
+    {
+        goto out;
+    }
 
     // create buckets...
     res = peachvfs_flush(instance);
