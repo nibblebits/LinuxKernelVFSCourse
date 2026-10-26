@@ -349,6 +349,52 @@ int peachvfs_address_from_ptr(struct peachvfs_instance* instance,
 out:
     return res;
 }
+
+int peachvfs_fs_bucket_iter_begin(struct peachvfs_instance* instance, int type,
+                                  struct peachvfs_bucket_iter* bucket_iter_out)
+{
+    int res = 0;
+    bucket_iter_out->bucket = NULL;
+    bucket_iter_out->index = -1;
+    bucket_iter_out->type = type;
+    return res;
+}
+
+struct peachvfs_bucket* peachvfs_fs_bucket_iter_bucket(struct peachvfs_bucket_iter* bucket_iter)
+{
+    return bucket_iter->bucket;
+}
+
+int peachvfs_bucket_iter_find_next(struct peachvfs_instance* instance, 
+                                struct peachvfs_bucket_iter* bucket_iter_out)
+{
+    int res = 0;
+
+    struct peachvfs_bucket* bucket = NULL;
+    size_t index = 0;
+    struct peachvfs_header* hdr = peachvfs_hdr(instance);
+    struct peachvfs_bucket_iter* bucket_iter = bucket_iter_out;
+    for(size_t i = bucket_iter->index+1; i < hdr->t_buckets; i++)
+    {
+        struct peachvfs_bucket_table_entry* bucket_entry = &hdr->b_entries[i];
+        if (bucket_entry->type == bucket_iter->type)
+        {
+            bucket = peachvfs_fs_bucket_from_desc(instance, bucket_entry);
+            index = i;
+            break;
+        }
+    }
+    if (!bucket)
+    {
+        res = -1;
+        goto out;
+    }
+
+    bucket_iter->bucket = bucket;
+    bucket_iter->index = index;
+out:
+    return res;
+}
 int peachvfs_fs_file_find_cluster_with_free_slots(struct peachvfs_instance* instance, size_t t_slots,
                                                  struct peachvfs_address* address_out)
 {
