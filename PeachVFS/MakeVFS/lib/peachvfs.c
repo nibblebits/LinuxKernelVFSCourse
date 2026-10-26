@@ -397,7 +397,193 @@ int peachvfs_fs_file_find_cluster_with_free_slots(struct peachvfs_instance* inst
 out:
     return res;
 }
-int peachvfs_fs_setup_directory_data(struct peachvfs_instance* instance, struct peachvfs_address* table_addr_out)
+
+void* peachvfs_address_ptr(struct peachvfs_instance* instance, struct peachvfs_address* addr)
+{
+    void* ptr = NULL;
+    if (!peachvfs_address_valid(addr))
+    {
+        return NULL;
+    }
+    struct peachvfs_header* hdr = peachvfs_hdr(instance);
+    void* end_map = instance->map + instance->max_size;
+    struct peachvfs_bucket* bucket = peachvfs_bucket_ptr(instance, addr->bucket_index);
+    if (!bucket)
+    {
+        return NULL;
+    }
+
+    if (addr->bucket_index == 0 &&
+        addr->cluster_index == 0 &&
+        addr->offset == 0)
+    {
+        printf("null address warning\n");
+    }
+
+    if (addr->offset >= hdr->c_size)
+    {
+        return NULL;
+    }
+
+    ptr = peachvfs_bucket_cluster_ptr(instance, bucket, addr->cluster_index);
+    if (!ptr)
+    {
+        return NULL;
+    }
+    ptr += addr->offset;
+    if (ptr >= end_map)
+    {
+        return NULL;
+    }
+
+    return ptr;
+}
+
+int peachvfs_fs_init_file_record(struct peachvfs_instance* instance, struct peachvfs_file* file)
+{
+    int res = 0;
+    struct peachvfs_address metadata_addr = {0};
+    res = peachvfs_address_from_ptr(instance, file, &metadata_addr);
+    if (res < 0)
+    {
+        return res;
+    }
+
+    memset(file, 0, sizeof(*file));
+    file->type = PEACHVFS_FILE_NULL;
+    file->data.metadata_addr = metadata_addr;
+    peachvfs_address_invalidate(&file->data.addr);
+
+    void* ptr = peachvfs_address_ptr(instance, &metadata_addr);
+    // bug check
+    if (ptr != file)
+    {
+        return -1;
+    }
+
+    return 0;
+}
+
+void* peachvfs_fs_bucket_cluster_find_free(int bucket_type,
+                                          struct peachvfs_instance* instance,
+                                          size_t bytes,
+                                          struct peachvfs_address* s_addr_out,
+                                          struct peachvfs_address* e_addr_out,
+                                          int flags,
+                                          uint64_t* max_possible_bytes_out,
+                                          uint64_t alignment
+                                        )
+{
+    int res = 0;
+    void* addr = NULL;
+    uint64_t max_possible_bytes = 0;
+    struct peachvfs_bucket_iter bucket_iter = {0};
+    res = peachvfs_fs_bucket_iter_begin(instance, bucket_type, &bucket_iter);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    res = peachvfs_fs_bucket_iter_find_next(instance, &bucket_iter);
+    while(res >= 0)
+    {
+        struct peachvfs_bucket* bucket = bucket_iter.bucket;
+        uint64_t bucket_max_possible_bytes = 0;
+        addr = peachvfs_fs_bucket_cluster_find_free_in_bucket(
+            instance, bytes, bucket, s_addr_out, e_addr_out, flags,
+            &bucket_max_possible_bytes, alignment
+        );
+        if (bucket_max_possible_bytes > max_possible_bytes)
+        {
+            max_possible_bytes = bucket_max_possible_bytes;
+        }
+
+        if (addr)
+        {
+            break;
+        }
+        res = peachvfs_fs_bucket_iter_find_next(instance, &bucket_iter);
+    }
+
+out:
+    if (max_possible_bytes_out)
+    {
+        *max_possible_bytes_out = max_possible_bytes;
+    }
+    return addr;
+}
+int peachvfs_file_metadata_create(struct peachvfs_instance* instance,
+                                  struct peachvfs_file* file_slot,
+                                  struct peachvfs_file_metadata_start** metadata_out)
+{
+    int res = 0;
+    struct peachvfs_file_metadata_start* metadata = peachvfs_fs_bucket_cluster_find_free(
+                                                    PEACHVFS_BUCKET_TYPE_FILE_METADATA,
+                                                    instance,
+                                                    sizeof(*metadata),
+                                                    NULL,
+                                                    NULL, 
+                                                    PEACHVFS_CLUSTER_SEARCH_FLAG_MARK_FOUND_TAKEN,
+                                                    NULL,
+                                                    0);
+    if (!metadata)
+    {
+        res = -1;
+        goto out;
+    }
+
+    memset(metadata, 0, sizeof(*metadata));
+    metadata->metadata.type = PEACHVFS_FILE_METADATA_START_POINT;
+    res = peachvfs_address_from_ptr(instance, metadata, &file_slot->data.addr);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    if (metadata_out)
+    {
+        *metaata_out = metadata;
+    }
+
+out:
+    return res;
+}
+int peachvfs_fs_setup_file_cluster(struct peachvfs_instance* instance,
+                                struct peachvfs_address* addr,
+                                uint64_t file_slots_per_table)
+{
+    int res = 0;
+    struct peachvfs_file* ptr_base = peachvfs_address_ptr(instance, addr);
+    if (!ptr_base)
+    {
+        return -1;
+    }
+
+    struct peachvfs_file* start_point = &ptr_base[0];
+    struct peachvfs_file* null_file = &ptr_base[1];
+
+    for (int i = 0; i < file_slots_per_table; i++)
+    {
+        peachvfs_fs_init_file_record(instance, &ptr_base[i]);
+        ptr_base[i].type = PEACHVFS_FILE_NULL;
+    }
+
+    peachvfs_fs_init_file_record(instance, start_point);
+    start_point->type = PEACHVFS_FILE_METADATA_START_POINT;
+    struct peachvfs_file_metadata_start* start_point_metadata = NULL;
+    res = peachvfs_file_metadata_create(instance, start_point, &start_point_metadata);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    start_point_metadata->metadata.t_slots = file_slots_per_table;
+    peachvfs_address_invalidate(&start_point_metadata->metadata.last_entry_addr);
+
+out:
+    return res;
+}
+int peachvfs_fs_setup_directory_data_region(struct peachvfs_instance* instance, struct peachvfs_address* table_addr_out)
 {
     int res = 0;
 
@@ -409,6 +595,16 @@ int peachvfs_fs_setup_directory_data(struct peachvfs_instance* instance, struct 
     {
         goto out;
     }
+
+    res = peachvfs_fs_setup_file_cluster(instance, &dir_cluster_data_addr, hdr->file_slots_per_table);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    *table_addr_out = dir_cluster_data_addr;
+out:
+    return res;
 
 }
 int peachvfs_fs_setup_directory_data_region_for_file(struct peachvfs_instance* instance, struct peachvfs_file* dir_file)
