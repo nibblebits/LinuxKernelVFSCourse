@@ -779,6 +779,31 @@ int peachvfs_fs_create_root_directory(struct peachvfs_instance* instance, int pe
         goto out;
     }
 
+    struct peachvfs_file* dir_entry = peachvfs_fs_bucket_cluster_find_free(
+        PEACHVFS_BUCKET_TYPE_FILE_METADATA, instance, 
+        sizeof(*dir_entry), NULL, NULL, PEACHVFS_CLUSTER_SEARCH_FLAG_MARK_FOUND_TAKEN, NULL, 0);
+    if (!dir_entry)
+    {
+        res = -1;
+        goto out;
+    }
+
+    peachvfs_fs_init_file_record(instance, dir_entry);
+    dir_entry->type = PEACHVFS_FILE_DIRECTORY;
+    dir_entry->permissions = 0777;
+    dir_entry->data.addr = root_dir_table_addr;
+
+    res = peachvfs_address_from_ptr(instance, dir_entry, &hdr->root_dir_addr);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    if (root_dir_out)
+    {
+        *root_dir_out = dir_entry;
+    }
+
 out:
     return res;
 }
