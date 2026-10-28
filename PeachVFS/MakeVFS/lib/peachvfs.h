@@ -259,5 +259,15 @@ struct peachvfs_bucket_cluster_iter
 };
 
 int peachvfs_create(const char* filename, size_t medium_size);
+struct peachvfs_bucket* peachvfs_bucket_from_ptr(struct peachvfs_instance* instance, void* ptr);
+struct peachvfs_bucket* peachvfs_bucket_ptr(struct peachvfs_instance* instance, off_t bucket_index);
+struct peachvfs_bucket_cluster_desc* peachvfs_bucket_cluster_desc_get(struct peachvfs_bucket* bucket,
+                                                                     size_t index);
+
+int peachvfs_address_from_ptr(struct peachvfs_instance* instance, void* ptr, struct peachvfs_address* address_out);
+
+int peachvfs_fs_bucket_iter_find_next(struct peachvfs_instance* instance, 
+                                struct peachvfs_bucket_iter* bucket_iter_out);
+void* peachvfs_bucket_cluster_ptr(struct peachvfs_instance* instance, struct peachvfs_bucket* bucket, off_t cluster_index);
 
 #endif
