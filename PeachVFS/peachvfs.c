@@ -13,9 +13,195 @@ MODULE_AUTHOR("Daniel McCarthy");
 MODULE_DESCRIPTION("PeachVFS Kernel Module Original Author Daniel McCarthy");
 MODULE_VERSION("1.0");
 
+static struct peachvfs_instance* peachvfs_instance_new(struct super_block* sb)
+{
+    int res =0;
+
+    struct peachvfs_instance* instance = kzalloc(sizeof(*instance), GFP_KERNEL);
+    if (!instance)
+    {
+        res = -ENOMEM;
+        goto out;
+    }
+
+    instance->sb = sb;
+    // setup the journal later..
+
+
+out:
+    if (res < 0)
+    {
+        kfree(instance);
+        instance = NULL;
+    }
+    return instance;
+}
+
+int peachvfs_disk_action(struct super_block* sb, unsigned long offset, 
+                        unsigned long amount, void* buf, int type)
+{
+    int res = 0;
+    u64 device_size;
+
+    if ((!buf && amount) || !sb->s_blocksize)
+    {
+        return -EINVAL;
+    }
+    
+    device_size = bdev_nr_bytes(sb->s_bdev);
+    if (offset > device_size || amount > device_size - offset)
+    {
+        return -EIO;
+    }
+
+    unsigned long block_no = offset / sb->s_blocksize;
+    unsigned long bytes_dealt_with = 0;
+    void* c_ptr = buf;
+    unsigned long c_offset = offset;
+    while(bytes_dealt_with < amount)
+    {
+        unsigned long block_offset = c_offset % sb->s_blocksize;
+        unsigned long amount_to_handle = sb->s_blocksize - block_offset;
+        if (bytes_dealt_with + amount_to_handle > amount)
+        {
+            amount_to_handle = amount - bytes_dealt_with;
+        }
+        struct buffer_header* buf_h = sb_bread(sb, block_no);
+        if (!buf_h)
+        {
+            res = -EIO;
+            goto out;
+        }
+
+        if (type == PEACHVFS_DISK_ACTION_READ)
+        {
+            memcpy(c_ptr, buf_h->b_data + block_offset, amount_to_handle);
+            mark_buffer_dirty(buf_h);
+        }
+        else if(type == PEACHVFS_DISK_ACTION_WRITE)
+        {
+            memcpy(buf_h->b_data + block_offset, c_ptr, amount_to_handle);
+            mark_buffer_dirty(buf_h);
+        }
+        bytes_dealt_with += amount_to_handle;
+        c_ptr += amount_to_handle;
+        c_offset += amount_to_handle;
+        brelse(buf_h);
+        block_no++;
+    }
+
+out:
+    return res;
+}
+
+int peachvfs_read_raw(struct super_block* sb, unsigned long offset, unsigned long amount, void* buf_out)
+{
+    return peachvfs_disk_action(sb, offset, amount, buf_out, PEACHVFS_DISK_ACTION_READ);
+}
+
+int peachvfs_hdr_refresh(struct peachvfs_instance* instance)
+{
+    int res = 0;
+    struct super_block* sb = instance->sb;
+    res = peachvfs_read_raw(sb, 0, sizeof(struct peachvfs_header), &instance->hdr);
+    if (res < 0)
+    {
+        printk("%s failed to read peachvfs header\n", __FUNCTION__);
+        goto out;
+    }
+
+out:
+    return res;
+}
+
+struct peachvfs_header* peachvfs_hdr(struct peachvfs_instance* instance)
+{
+    return &instance->hdr;
+}
+
+static int peachvfs_hdr_validate(struct super_block *sb, struct peachvfs_header* hdr)
+{
+    u64 device_size = bdev_nr_bytes(sb->s_bdev);
+    if (hdr->sig != PEACHVFS_SIGNATURE ||
+        hdr->version > PEACHVFS_VERSION_NUMBER ||
+        hdr->t_buckets == 0 || hdr->t_bucekts > PEACHVFS_MAX_BUCKETS ||
+        hdr->c_size == 0 || !is_power_of_2(hdr->c_size) || 
+        hdr->file_slots_per_table < 2 || 
+        hdr->file_slots_per_table > U16_MAX ||
+        !peachvfs_address_valid(&hdr->root_dir_addr))
+    {
+        return -EINVAL;
+    }
+
+    // TOdo later check the buckets
+
+    return 0;
+}
 static int peachvfs_fill_super(struct super_block* sb, struct fs_context* context)
 {
     int res = 0;
+    struct peachvfs_instance* instance = NULL;
+    struct peachvfs_header* hdr = NULL;
+    struct peachvfs_file_instance* root_dir_file_inst = NULL;
+    struct inode* root_inode = NULL;
+    unsigned long cluster_size = 0;
+
+    sb->s_blocksize = PAGE_SIZE;
+    sb->s_blocksize_bits = PAGE_SHIFT;
+    sb->s_magic = PEACHVFS_SIGNATURE;
+    sb->s_op = NULL;
+    //sb->s_op = &peachvfs_fs_superblock_ops;
+
+    sb->s_time_gran = 1;
+    instance = peachvfs_instance_new(sb);
+    if (!instance)
+    {
+        printk("%s failed to allocate instance\n", __FUNCTION__);
+        res = -ENOMEM;
+        goto out;
+    }
+
+    mutex_init(&instance->mutex);
+    sb->s_fs_info = instance;
+
+    res = peachvfs_hdr_refresh(instance);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    hdr = peachvfs_hdr(instance);
+    if (!hdr)
+    {
+        res = -EIO;
+        goto out;
+    }
+
+    res = peachvfs_hdr_validate(sb, hdr);
+    if (res < 0)
+    {
+        printk("%s invalid filesystem header\n", __FUNCTION__);
+        goto out;
+    }
+
+    cluster_size = hdr->c_size;
+    res = sb_set_blocksize(sb, cluster_size);
+    if (res <= 0)
+    {
+        printk("%s failed to set blocksize to our cluster size reformat with a valid cluster size\n", __FUNCTION__);
+        res = -EINVAL;
+        goto out;
+    }
+
+    printk("%s Version No: %i\n", __FUNCTION__, (int) hdr->version);
+    res = -EIO;
+    
+
+    // load the buckts
+
+    // create a new root indoe
+
+out:
     return res;
 }
 int peachvfs_fs_cops_get_tree(struct fs_context* fc)
