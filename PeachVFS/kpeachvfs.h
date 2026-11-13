@@ -43,4 +43,10 @@ enum
     PEACHVFS_DISK_ACTION_WRITE
 };
 
+int peachvfs_read_raw(struct super_block* sb, unsigned long offset, unsigned long amount, void* buf_out);
+int peachvfs_hdr_refresh(struct peachvfs_instance* instance);
+struct peachvfs_header* peachvfs_hdr(struct peachvfs_instance* instance);
+bool peachvfs_address_valid(struct peachvfs_address* address);
+int peachvfs_disk_action(struct super_block* sb, unsigned long offset, 
+                        unsigned long amount, void* buf, int type);
 #endif

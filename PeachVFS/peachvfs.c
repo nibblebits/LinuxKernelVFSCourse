@@ -13,6 +13,11 @@ MODULE_AUTHOR("Daniel McCarthy");
 MODULE_DESCRIPTION("PeachVFS Kernel Module Original Author Daniel McCarthy");
 MODULE_VERSION("1.0");
 
+bool peachvfs_address_valid(struct peachvfs_address* address)
+{
+    return address->bucket_index != -1;
+}
+
 static struct peachvfs_instance* peachvfs_instance_new(struct super_block* sb)
 {
     int res =0;
@@ -66,7 +71,7 @@ int peachvfs_disk_action(struct super_block* sb, unsigned long offset,
         {
             amount_to_handle = amount - bytes_dealt_with;
         }
-        struct buffer_header* buf_h = sb_bread(sb, block_no);
+        struct buffer_head* buf_h = sb_bread(sb, block_no);
         if (!buf_h)
         {
             res = -EIO;
@@ -124,7 +129,7 @@ static int peachvfs_hdr_validate(struct super_block *sb, struct peachvfs_header*
     u64 device_size = bdev_nr_bytes(sb->s_bdev);
     if (hdr->sig != PEACHVFS_SIGNATURE ||
         hdr->version > PEACHVFS_VERSION_NUMBER ||
-        hdr->t_buckets == 0 || hdr->t_bucekts > PEACHVFS_MAX_BUCKETS ||
+        hdr->t_buckets == 0 || hdr->t_buckets > PEACHVFS_MAX_BUCKETS ||
         hdr->c_size == 0 || !is_power_of_2(hdr->c_size) || 
         hdr->file_slots_per_table < 2 || 
         hdr->file_slots_per_table > U16_MAX ||
@@ -195,7 +200,7 @@ static int peachvfs_fill_super(struct super_block* sb, struct fs_context* contex
 
     printk("%s Version No: %i\n", __FUNCTION__, (int) hdr->version);
     res = -EIO;
-    
+
 
     // load the buckts
 
@@ -204,12 +209,12 @@ static int peachvfs_fill_super(struct super_block* sb, struct fs_context* contex
 out:
     return res;
 }
-int peachvfs_fs_cops_get_tree(struct fs_context* fc)
+static int peachvfs_fs_cops_get_tree(struct fs_context* fc)
 {
     return get_tree_bdev(fc, peachvfs_fill_super);
 }
 
-void peachvfs_cops_free(struct fs_context* context)
+static void peachvfs_cops_free(struct fs_context* context)
 {
 
 }
@@ -221,7 +226,7 @@ struct fs_context_operations peachvfs_context_ops = {
     .reconfigure  = NULL,
 };
 
-int peachvfs_fs_context_init(struct fs_context* context)
+static int peachvfs_fs_context_init(struct fs_context* context)
 {
     context->ops = &peachvfs_context_ops;
     return 0;
