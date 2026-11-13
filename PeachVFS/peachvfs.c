@@ -142,6 +142,79 @@ static int peachvfs_hdr_validate(struct super_block *sb, struct peachvfs_header*
 
     return 0;
 }
+
+void peachvfs_fs_superblock_inode_destory(struct inode* inode)
+{
+    struct peachvfs_file_instance* f_inst = inode->i_private;
+    if (f_inst)
+    {
+        printk("%s destroying the inode for %s\n", __FUNCTION__, f_inst->file->name);
+        peachvfs_file_instance_free(f_inst);
+        inode->i_private = NULL;
+    }
+
+
+    free_inode_nonrcu(inode);
+}
+
+static void peachvfs_fs_superblock_put(struct super_block* sb)
+{
+    struct peachvfs_instance* instance = sb->s_fs_info;
+    if (!instance)
+    {
+        return;
+    }
+
+    // Free the journal
+
+
+    // free the buckets
+
+    // free the instance
+    kfree(instance);
+    sb->s_fs_info = NULL;
+
+}
+
+static int peachvfs_fs_superblock_statfs(struct dentry* dentry, struct kstatfs* kstatfs)
+{
+    struct super_block* sb = dentry->d_sb;
+    struct peachvfs_instance* inst = sb->s_fs_info;
+    struct peachvfs_header* hdr = peachvfs_hdr(inst);
+
+    mutex_lock(&inst->mutex);
+    kstatfs->f_type = (long) hdr->sig;
+    kstatfs->f_bsize = hdr->c_size;
+
+    kstatfs->f_blocks = hdr->t_blocks;
+    kstatfs->f_bfree = hdr->ta_blocks;
+    kstatfs->f_bavail = hdr->ta_blocks;
+
+    return 0;
+}
+
+int peachvfs_fs_superblock_inode_write(struct inode* inode, struct writeback_control* wbc)
+{
+    int res = 0;
+    struct super_block* sb = inode->i_sb;
+    struct peachvfs_instance* instance = sb->s_fs_info;
+    struct peachvfs_file_instance* f_inst = inode->i_private;
+    if (!f_inst)
+    {
+        return 0;
+    }
+
+    // For optimization later, dont flush directly to the disk the inode
+    // use this function and maintain accurate reference counting, and dirtyness.
+
+    return res;
+}
+static struct super_operations peachvfs_fs_superblock_ops = {
+        .write_inode = peachvfs_fs_superblock_inode_write,
+        .put_super = peachvfs_fs_superblock_put,
+        .destory_inode = peachvfs_fs_superblock_inode_destory,
+        .statfs = peachvfs_fs_superblock_statfs
+};
 static int peachvfs_fill_super(struct super_block* sb, struct fs_context* context)
 {
     int res = 0;
@@ -154,8 +227,7 @@ static int peachvfs_fill_super(struct super_block* sb, struct fs_context* contex
     sb->s_blocksize = PAGE_SIZE;
     sb->s_blocksize_bits = PAGE_SHIFT;
     sb->s_magic = PEACHVFS_SIGNATURE;
-    sb->s_op = NULL;
-    //sb->s_op = &peachvfs_fs_superblock_ops;
+    sb->s_op = &peachvfs_fs_superblock_ops;
 
     sb->s_time_gran = 1;
     instance = peachvfs_instance_new(sb);
@@ -198,6 +270,7 @@ static int peachvfs_fill_super(struct super_block* sb, struct fs_context* contex
         goto out;
     }
 
+    
     printk("%s Version No: %i\n", __FUNCTION__, (int) hdr->version);
     res = -EIO;
 
