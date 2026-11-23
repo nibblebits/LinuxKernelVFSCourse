@@ -7,6 +7,7 @@
 #include <linux/statfs.h>
 
 #include "kpeachvfs.h"
+#include "disk_ptr.h"
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Daniel McCarthy");
@@ -294,8 +295,11 @@ static int peachvfs_fill_super(struct super_block* sb, struct fs_context* contex
         goto out;
     }
 
-    
-    printk("%s Version No: %i\n", __FUNCTION__, (int) hdr->version);
+    struct peachvfs_header* hdr2 = peachvfs_disk_ptr_new(instance, 0, sizeof(*hdr2));
+    peachvfs_disk_ptr_load(instance, hdr2);
+    printk("%s Version No: %i\n", __FUNCTION__, (int) hdr2->version);
+
+    peachvfs_disk_ptr_destroy(hdr2);
     res = -EIO;
 
 
