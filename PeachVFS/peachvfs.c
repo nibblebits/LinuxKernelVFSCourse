@@ -99,9 +99,29 @@ out:
     return res;
 }
 
+
+int peachvfs_write_raw(struct super_block* sb, unsigned long offset, unsigned long amount, void* buf_in)
+{
+    return peachvfs_disk_action(sb, offset, amount, buf_in, PEACHVFS_DISK_ACTION_WRITE);
+}
+
+int peachvfs_write(struct peachvfs_instance* instance, unsigned long offset, 
+                unsigned long amount,
+                 void* buf_in)
+{
+    struct super_block* sb = instance->sb;
+    return peachvfs_disk_action(sb, offset, amount, buf_in, PEACHVFS_DISK_ACTION_WRITE);
+}
+
 int peachvfs_read_raw(struct super_block* sb, unsigned long offset, unsigned long amount, void* buf_out)
 {
     return peachvfs_disk_action(sb, offset, amount, buf_out, PEACHVFS_DISK_ACTION_READ);
+}
+
+int peachvfs_read(struct peachvfs_instance* instance, unsigned long offset, unsigned long amount, void* buf_out)
+{
+    struct super_block* sb = instance->sb;
+    return peachvfs_read_raw(sb, offset, amount, buf_out);
 }
 
 int peachvfs_hdr_refresh(struct peachvfs_instance* instance)
@@ -149,7 +169,7 @@ void peachvfs_fs_superblock_inode_destory(struct inode* inode)
     if (f_inst)
     {
         printk("%s destroying the inode for %s\n", __FUNCTION__, f_inst->file->name);
-        peachvfs_file_instance_free(f_inst);
+       // peachvfs_file_instance_free(f_inst);
         inode->i_private = NULL;
     }
 
@@ -185,10 +205,14 @@ static int peachvfs_fs_superblock_statfs(struct dentry* dentry, struct kstatfs* 
     mutex_lock(&inst->mutex);
     kstatfs->f_type = (long) hdr->sig;
     kstatfs->f_bsize = hdr->c_size;
-
-    kstatfs->f_blocks = hdr->t_blocks;
-    kstatfs->f_bfree = hdr->ta_blocks;
-    kstatfs->f_bavail = hdr->ta_blocks;
+    kstatfs->f_blocks = 1000;
+    kstatfs->f_bavail = 1000;
+    kstatfs->f_bfree = 1000;
+    // kstatfs->f_bfree = hdr->ta_blocks;
+    // kstatfs->f_bavail = hdr->ta_blocks;
+    // kstatfs->f_blocks = hdr->t_blocks;
+    // kstatfs->f_bfree = hdr->ta_blocks;
+    // kstatfs->f_bavail = hdr->ta_blocks;
 
     return 0;
 }
@@ -212,7 +236,7 @@ int peachvfs_fs_superblock_inode_write(struct inode* inode, struct writeback_con
 static struct super_operations peachvfs_fs_superblock_ops = {
         .write_inode = peachvfs_fs_superblock_inode_write,
         .put_super = peachvfs_fs_superblock_put,
-        .destory_inode = peachvfs_fs_superblock_inode_destory,
+        .destroy_inode = peachvfs_fs_superblock_inode_destory,
         .statfs = peachvfs_fs_superblock_statfs
 };
 static int peachvfs_fill_super(struct super_block* sb, struct fs_context* context)

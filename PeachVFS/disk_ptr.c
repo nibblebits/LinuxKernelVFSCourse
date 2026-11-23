@@ -10,7 +10,7 @@ bool peachvfs_disk_ptr_valid(struct peachvfs_disk_ptr *disk_ptr)
 
 uint64_t peachvfs_disk_ptr_offset(void *data_ptr)
 {
-    struct peachvfs_disk_ptr *disk_ptr = peachvfs_disk_ptr_get(disk_ptr);
+    struct peachvfs_disk_ptr *disk_ptr = peachvfs_disk_ptr_get(data_ptr);
     if (!disk_ptr)
     {
         printk("%s BUG you cannot pass non disk pointers here\n", __FUNCTION__);
@@ -166,7 +166,7 @@ void peachvfs_disk_ptr_destroy(void *disk_ptr_ptr)
         return;
     }
 
-    struct peachvfs_dis_ptr *disk_ptr = peachvfs_disk_ptr_get(disk_ptr_ptr);
+    struct peachvfs_disk_ptr *disk_ptr = peachvfs_disk_ptr_get(disk_ptr_ptr);
     if (!disk_ptr)
     {
         printk("%s warning you tried to destroy a non disk pointer\n", __FUNCTION__);

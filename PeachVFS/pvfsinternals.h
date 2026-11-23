@@ -180,6 +180,11 @@ struct peachvfs_bucket
     uint8_t data[];
 } __attribute__((packed));
 
+struct peachvfs_file_instance
+{
+    struct peachvfs_file* file;
+};
+
 struct peachvfs_file
 {
     int32_t type;
