@@ -833,9 +833,12 @@ int peachvfs_create_fs(struct peachvfs_instance* instance)
     }
 
     size_t data_region_size = medium_size - fixed_bucket_size - format_overhead;
+    size_t t_avail_blocks = data_region_size / PEACHVFS_CLUSTER_SIZE;
     hdr->sig = PEACHVFS_SIGNATURE;
     hdr->version = PEACHVFS_VERSION_NUMBER;
     hdr->c_size = PEACHVFS_CLUSTER_SIZE;
+    hdr->t_blocks = t_avail_blocks;
+    hdr->ta_blocks = t_avail_blocks;
     hdr->file_slots_per_table = PEACHVFS_DEFAULT_FILE_SLOTS_PER_TABLE;
     peachvfs_address_invalidate(&hdr->root_dir_addr);
     peachvfs_address_invalidate(&hdr->journal_addr.addr);

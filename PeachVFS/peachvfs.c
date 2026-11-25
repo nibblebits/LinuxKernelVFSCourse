@@ -206,14 +206,12 @@ static int peachvfs_fs_superblock_statfs(struct dentry* dentry, struct kstatfs* 
     mutex_lock(&inst->mutex);
     kstatfs->f_type = (long) hdr->sig;
     kstatfs->f_bsize = hdr->c_size;
-    kstatfs->f_blocks = 1000;
-    kstatfs->f_bavail = 1000;
-    kstatfs->f_bfree = 1000;
-    // kstatfs->f_bfree = hdr->ta_blocks;
-    // kstatfs->f_bavail = hdr->ta_blocks;
-    // kstatfs->f_blocks = hdr->t_blocks;
-    // kstatfs->f_bfree = hdr->ta_blocks;
-    // kstatfs->f_bavail = hdr->ta_blocks;
+
+    kstatfs->f_bfree = hdr->ta_blocks;
+    kstatfs->f_bavail = hdr->ta_blocks;
+    kstatfs->f_blocks = hdr->t_blocks;
+    kstatfs->f_bfree = hdr->ta_blocks;
+    kstatfs->f_bavail = hdr->ta_blocks;
 
     return 0;
 }

@@ -144,6 +144,8 @@ struct peachvfs_header
     uint64_t sig;
     uint16_t version;
     uint64_t t_buckets;
+    uint64_t t_blocks;
+    uint64_t ta_blocks;
     uint32_t c_size;
     uint32_t file_slots_per_table;
 
