@@ -37,6 +37,9 @@ void* peachvfs_disk_ptr_new_from_addr(struct peachvfs_instance* instance,
 void* peachvfs_disk_ptr_new_from_addr_load(struct peachvfs_instance* instance, 
                                             struct peachvfs_address* addr,
                                             ssize_t size);
+                                            
+void *peachvfs_disk_ptr_new_load(struct peachvfs_instance *instance,
+                                 uint64_t offset, ssize_t size);
 
 void peachvfs_disk_ptr_destroy(void* disk_ptr_ptr);
 int peachvfs_disk_ptr_flush(struct peachvfs_instance* instance, void* disk_ptr_ptr);
