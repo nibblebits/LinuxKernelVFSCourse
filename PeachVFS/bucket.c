@@ -342,3 +342,115 @@ void peaachvfs_fs_bucket_iter_finish(struct peachvfs_bucket_iter *bucket_iter)
 
     memset(bucket_iter, 0, sizeof(*bucket_iter));
 }
+
+int peachvfs_fs_bucket_cluster_iter_begin(struct peachvfs_instance* instance, 
+                                          struct peachvfs_bucket* bucket,
+                                          struct peachvfs_bucket_cluster_iter* bucket_cluster_iter_out)
+{
+    int64_t offset = 0;
+    int res = 0;
+
+    struct peachvfs_header* hdr = peachvfs_hdr(instance);
+
+    off_t actual_data_offset = peachvfs_fs_bucket_actual_data_offset(instance, bucket, 0);
+    if (actual_data_offset < 0)
+    {
+        res = -1;
+        goto out;
+    }
+
+    off_t cluster_index = actual_data_offset / hdr->c_size;
+    struct peachvfs_address addr = {0};
+    addr.bucket_index = bucket->index;
+    addr.cluster_index = cluster_index;
+    addr.offset = 0;
+    bucket_cluster_iter_out->addr = addr;
+    bucket_cluster_iter_out->bucket = bucket;
+
+out:
+    return res;
+}
+
+int peachvfs_fs_bucket_cluster_iter_addr(struct peachvfs_instance* instance, 
+    struct peachvfs_bucket_cluster_iter* cluster_iter, uint64_t* abs_disk_offset_out)
+{
+    long res = peachvfs_address_to_disk_offset(instance, &cluster_iter->addr);
+    if (res < 0)
+    {
+        return res;
+    }
+
+    *abs_disk_offset_out = res;
+    return 0;
+}
+
+int peachvfs_fs_bucket_cluster_next(struct peachvfs_bucket_cluster_iter* cluster_iter)
+{
+    cluster_iter->addr.offset = 0;
+    cluster_iter->addr.cluster_index++;
+    return 0;
+}
+
+int peachvfs_fs_bucket_cluster_find_free(int bucket_type, struct peachvfs_instance* instance,
+                                        ssize_t bytes, struct peachvfs_address* s_addr_out,
+                                        struct peachvfs_address* e_addr_out,
+                                        int flags,
+                                        uint64_t* max_possible_bytes_out,
+                                        uint64_t* addr_offset_out
+                                    )
+{
+    int res;
+    int allocation_res = -ENOSPC;
+    uint64_t max_possible_bytes = 0;
+    struct peachvfs_bucket_iter bucket_iter = {0};
+    if (bytes <= 0)
+    {
+        return -EINVAL;
+    }
+
+    if (max_possible_bytes_out)
+    {
+        *max_possible_bytes_out = 0;
+    }
+
+    res = peachvfs_fs_bucket_iter_begin(instance, bucket_type, &bucket_iter);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    while(peachvfs_fs_bucket_iter_find_next(instance, &bucket_iter) >= 0)
+    {
+        struct peachvfs_bucket* bucket = bucket_iter.bucket;
+        uint64_t bucket_max_possible_bytes = 0;
+        res = peachvfs_fs_bucket_cluster_find_free_in_bucket(
+            instance, bytes, bucket, s_addr_out, e_addr_out,  flags,
+            &bucket_max_possible_bytes, addr_offset_out);
+        if (bucket_max_possible_bytes > max_possible_bytes)
+        {
+            max_possible_bytes = bucket_max_possible_bytes;
+        }
+
+        if (res >= 0)
+        {
+            allocation_res = 0;
+            break;
+        }
+
+        if (res != -ENOSPC)
+        {
+            allocation_res = res;
+            break;
+        }    
+    }
+
+    res = allocation_res;
+    if (max_possible_bytes_out)
+    {
+        max_possible_bytes_out = max_possible_bytes;
+    }
+    peachvfs_fs_bucket_iter_finish(&bucket_iter);
+
+out:
+    return res;
+}
