@@ -454,3 +454,65 @@ int peachvfs_fs_bucket_cluster_find_free(int bucket_type, struct peachvfs_instan
 out:
     return res;
 }
+
+void* peachvfs_fs_bucket_cluster_find_free_load(int bucket_type, struct peachvfs_instance* instance,
+                                                ssize_t bytes, struct peachvfs_address* s_addr_out,
+                                                struct peachvfs_address* e_addr_out,
+                                                int flags,
+                                                uint64_t* max_possible_bytes_out,
+                                                uint64_t* addr_offset_out
+                                            )
+{
+    int res = 0;
+    PEACHVFS_DISK_PTR void* mem = NULL;
+    uint64_t data_offset = 0;
+    struct peachvfs_address local_s_addr = {0};
+    struct peachvfs_address local_e_addr = {0};
+    struct peachvfs_address* actual_s_addr = s_addr_out ? s_addr_out: &local_s_addr;
+    struct peachvfs_address* actual_e_addr = e_addr_out  ? e_addr_out : &local_e_addr;
+
+    res = peachvfs_fs_bucket_cluster_find_free(bucket_type, instance, bytes,
+                                                actual_s_addr, actual_e_addr,
+                                            flags, max_possible_bytes_out, &data_offset);
+    if (res < 0)
+    {
+        return ERR_PTR(res);
+    }
+
+    mem = peachvfs_disk_ptr_new(instance, data_offset, bytes);
+    if (!mem)
+    {
+        res = -ENOMEM;
+        goto out;
+    }
+
+    if (addr_offset_out)
+    {
+        *addr_offset_out = data_offset;
+    }
+
+out:
+    if (res < 0)
+    {
+        if (mem)
+        {
+            peachvfs_disk_ptr_destory(mem);
+
+            if (flags & PEACHVFS_CLUSTER_SEARCH_FLAG_MARK_FOUND_TAKEN)
+            {
+                peachvfs_fs_clusters_set_flag(instance, actual_s_addr, 
+                            actual_e_addr, PEACHVFS_BUCKET_CLUSTER_FREE);
+
+            }
+
+            return ERR_PTR(res);
+        }
+    }
+
+    return mem;
+}
+
+uint64_t peachvfs_bucket_cluster_table_addr(struct peachvfs_instance* instance, struct peachvfs_bucket* bucket)
+{
+    return bucket->range.begin + offsetof(struct peachvfs_bucket, data);
+}
